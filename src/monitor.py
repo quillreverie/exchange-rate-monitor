@@ -1,5 +1,6 @@
 from __future__ import annotations
 import logging
+import re
 from datetime import datetime, timezone, timedelta
 from decimal import Decimal
 from src.config import Config
@@ -8,6 +9,14 @@ from src.store import Store, AlertState
 from src.analyzer import analyze
 from src.alerting import decide
 from src.notifier import Notifier, TelegramNotifier
+
+
+# Telegram 异常 message 里常含 "bot<TOKEN>/sendMessage"，记日志前脱敏
+_TOKEN_RE = re.compile(r"bot\d+:[^/\s]+")
+
+
+def _sanitize_exc(e: Exception) -> str:
+    return _TOKEN_RE.sub("bot***", str(e))
 
 
 def _today_iso(now_epoch: int) -> str:
@@ -47,8 +56,10 @@ class App:
                     mark = ""
                 self.notifier.send(mark + message)
                 self.store.clear_pending(seq)
-            except Exception:
-                logging.warning("补发 pending(seq=%s) 失败，下次重试", seq, exc_info=True)
+            except Exception as e:
+                # 仅记异常类型与消息，避免 traceback 里的 URL 泄露 Telegram bot token
+                logging.warning("补发 pending(seq=%s) 失败：%s，下次重试",
+                                seq, _sanitize_exc(e))
                 break  # 网络仍不通，下次再试
 
     def _format_alert(self, pair_name: str, analysis, window_days: int, threshold: float) -> str:
@@ -79,8 +90,8 @@ class App:
                 if fails == self.config.source_fail_threshold:
                     try:
                         self._send(f"⚠️ {pair.name} 源失联：连续 {fails} 次拉取失败，请检查。")
-                    except Exception:
-                        logging.warning("源失联自检告警发送失败", exc_info=True)
+                    except Exception as e:
+                        logging.warning("源失联自检告警发送失败：%s", _sanitize_exc(e))
                 continue
             if not dry_run:
                 self.store.reset_source_fail(pair.name)
@@ -124,19 +135,18 @@ class App:
                                          self.config.window_days, self.config.threshold_pct)
                 try:
                     self._send(msg)
-                    self.store.set_alert_state(pair.name, AlertState(
-                        last_alert_epoch=now_epoch,
-                        last_alert_direction=analysis.direction,
-                        was_exceeded=True,
-                    ))
-                    self.store.reset_source_fail(pair.name)
-                except Exception:
-                    # 已入 pending，下次补发；状态不前进，避免吞报告
-                    self.store.set_alert_state(pair.name, AlertState(
-                        last_alert_epoch=state.last_alert_epoch if state else 0,
-                        last_alert_direction=state.last_alert_direction if state else "",
-                        was_exceeded=state.was_exceeded if state else False,
-                    ))
+                except Exception as e:
+                    # 发送失败：消息已入 pending_alerts 补发兜底；
+                    # state 仍按"已告警/已超阈"前进，使下次 decide 判 edge_already_alerted 不重推，
+                    # 避免下轮补发(带【补发】前缀)+新告警 双推。
+                    logging.warning("%s 告警发送失败(已入 pending)：%s", pair.name, _sanitize_exc(e))
+                # 无论 send 成败，state 都推进为已告警（pending 保证不丢报）
+                self.store.set_alert_state(pair.name, AlertState(
+                    last_alert_epoch=now_epoch,
+                    last_alert_direction=analysis.direction,
+                    was_exceeded=True,
+                ))
+                self.store.reset_source_fail(pair.name)
             else:
                 self.store.set_alert_state(pair.name, AlertState(
                     last_alert_epoch=state.last_alert_epoch if state else 0,

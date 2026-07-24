@@ -17,7 +17,7 @@ cooldown_days: 7
 # 窗口内最少有效 tick 数；不足则判"数据不足"不告警
 min_ticks: 5
 
-# 连续拉取失败/价无变化多少次后发"源失联"自检告警
+# 连续拉取失败多少次后发"源失联"自检告警
 source_fail_threshold: 3
 
 # SQLite 与日志路径（相对 WorkingDirectory 解析）

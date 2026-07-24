@@ -169,3 +169,58 @@ def test_guard_passes_without_any_history(tmp_path):
     # 冷启动数据不足不告警，但 tick 应入库
     today = _today_iso(1_700_000_000)
     assert app.store.get_window("USD/CNY", today, today) != []
+
+
+def test_failed_alert_no_double_push(tmp_path):
+    """告警发送失败入 pending 后，下一轮不应既补发又新告警（双推修复）。"""
+    cfg = mkconfig(str(tmp_path / "dbl.db"))
+    app = build_app(cfg)
+    app.fetcher = MagicMock()
+    app.notifier = MagicMock()
+    base = 1_700_000_000
+    today = datetime.fromtimestamp(base, tz=timezone.utc)
+    for i in range(5, 0, -1):
+        app.store.record_tick("USD/CNY", (today - timedelta(days=i)).strftime("%Y-%m-%d"),
+                             Decimal("6.78"))
+    app.fetcher.fetch.return_value = Decimal("6.88")  # +1.47% 超阈
+
+    # Day0：send 抛错 → 入 pending；state 应已推进（was_exceeded=True）
+    app.notifier.send.side_effect = Exception("net")
+    app.run_once(now_epoch=base)
+    assert app.store.drain_pending() != []
+    st = app.store.get_alert_state("USD/CNY")
+    assert st is not None and st.was_exceeded is True
+
+    # Day1：网络恢复，send 不再抛。开头补发(带【补发】前缀)一条；主循环 decide
+    # 因 was_exceeded=True 同方向 → edge_already_alerted 不应再发新告警。
+    app.notifier.send.side_effect = None
+    app.notifier.send.reset_mock()
+    app.fetcher.fetch.return_value = Decimal("6.88")
+    app.run_once(now_epoch=base + 86400)
+    # 恰好只补发一次，无第二条
+    assert app.notifier.send.call_count == 1
+    sent = app.notifier.send.call_args_list[0].args[0]
+    assert sent.startswith("【补发")
+    # pending 清空
+    assert app.store.drain_pending() == []
+
+
+def test_token_sanitized_in_log(tmp_path, caplog):
+    """告警发送失败时日志不得包含真实 bot token。"""
+    import logging as _logging
+    cfg = mkconfig(str(tmp_path / "tok.db"))
+    app = build_app(cfg)
+    app.fetcher = MagicMock()
+    app.notifier = MagicMock()
+    app.notifier.send.side_effect = Exception(
+        "401 Client Error for url: https://api.telegram.org/bot123456:ABCDEF/sendMessage")
+    base = 1_700_000_000
+    today = datetime.fromtimestamp(base, tz=timezone.utc)
+    for i in range(5, 0, -1):
+        app.store.record_tick("USD/CNY", (today - timedelta(days=i)).strftime("%Y-%m-%d"),
+                             Decimal("6.78"))
+    app.fetcher.fetch.return_value = Decimal("6.88")
+    with caplog.at_level(_logging.WARNING):
+        app.run_once(now_epoch=base)
+    assert "123456:ABCDEF" not in caplog.text
+    assert "bot***" in caplog.text
