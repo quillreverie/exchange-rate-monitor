@@ -1,0 +1,11 @@
+[project]
+name = "exchange-rate-monitor"
+version = "0.1.0"
+requires-python = ">=3.10"
+dependencies = ["requests>=2.31", "PyYAML>=6.0"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

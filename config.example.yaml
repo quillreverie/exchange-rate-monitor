@@ -1,0 +1,25 @@
+# 监控的货币对。base 对应数据源基准货币（open.er-api.com 以 USD 为基准）。
+# quote 是从 rates 字典取值的 key，如 CNY、CNH、KRW。
+pairs:
+  - name: "USD/CNY"
+    base: "USD"
+    quote: "CNY"
+
+# 滚动窗口（天）
+window_days: 7
+
+# 触发阈值（净涨跌百分比，正数）
+threshold_pct: 1.0
+
+# 同方向告警冷却（天）
+cooldown_days: 7
+
+# 窗口内最少有效 tick 数；不足则判"数据不足"不告警
+min_ticks: 5
+
+# 连续拉取失败/价无变化多少次后发"源失联"自检告警
+source_fail_threshold: 3
+
+# SQLite 与日志路径（相对 WorkingDirectory 解析）
+db_path: "data/rates.db"
+log_path: "logs/monitor.log"

@@ -1,0 +1,10 @@
+[Unit]
+Description=Exchange rate monitor (one-shot)
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/exchange-rate-monitor
+EnvironmentFile=/opt/exchange-rate-monitor/deploy/env
+ExecStart=/opt/exchange-rate-monitor/.venv/bin/python monitor_cli.py --config config.yaml
+RuntimeMaxSec=120

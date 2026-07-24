@@ -1,0 +1,9 @@
+config.yaml
+deploy/env
+data/
+logs/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+.venv/
