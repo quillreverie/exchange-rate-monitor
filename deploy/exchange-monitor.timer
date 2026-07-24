@@ -4,6 +4,7 @@ Description=Run exchange rate monitor daily
 [Timer]
 OnCalendar=*-*-* 00:30:00 UTC
 Persistent=true
+RandomizedDelaySec=300
 
 [Install]
 WantedBy=timers.target

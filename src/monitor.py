@@ -85,7 +85,8 @@ class App:
             if not dry_run:
                 self.store.reset_source_fail(pair.name)
 
-            # 量级与跳变护栏：相对上一 tick 跳变 > 20% 视为脏数据
+            # 量级与跳变护栏：相对"上一 tick（严格早于今日）"跳变 > 20% 视为脏数据。
+            # 注意基线锚定到 date<today，不在同日重跑中二次校验当日首条。
             prev = self.store.get_last_tick_before(pair.name, _today_iso(now_epoch))
             if prev is not None:
                 prev_rate = float(prev[1])

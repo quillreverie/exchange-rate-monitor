@@ -65,11 +65,13 @@ def test_pending_replay_marks_stale(tmp_path):
     app.fetcher.fetch.return_value = None
     app.notifier = MagicMock()
     seq = app.store.next_seq()
-    # 旧告警 created 在 Day0，当日 run 在 Day1
-    app.store.enqueue_pending("USD/CNY", "old alert", seq, created_epoch=1_700_000_000)
-    app.run_once(now_epoch=1_700_000_000 + 86400)
+    # 旧告警 created 在 Day0（2023-11-14），当日 run 在 Day1（+86400 → 2023-11-15）
+    created = 1_700_000_000
+    app.store.enqueue_pending("USD/CNY", "old alert", seq, created_epoch=created)
+    app.run_once(now_epoch=created + 86400)
     sent = app.notifier.send.call_args_list[0].args[0]
     assert sent.startswith("【补发")
+    assert "2023-11-14" in sent  # 补发日期必须来自 created_epoch，不是运行日
     assert "old alert" in sent
 
 

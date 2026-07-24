@@ -42,9 +42,9 @@ def test_fetch_nonpositive_rate_returns_none():
 
 
 def test_fetch_caches_single_request():
-    """多个 quote 共享一次请求（缓存响应）。"""
+    """多个 quote 共享一次请求（缓存响应，命中 time_next_update_unix TTL）。"""
     f = ErApiFetcher()
-    fake = {"rates": {"CNY": "6.78", "KRW": "1380"}}
+    fake = {"rates": {"CNY": "6.78", "KRW": "1380"}, "time_next_update_unix": 9999999999}
     with patch("src.fetcher.requests.get") as mock_get:
         resp = MagicMock()
         resp.json.return_value = fake
@@ -58,9 +58,30 @@ def test_fetch_caches_single_request():
     assert mock_get.call_count == 1
 
 
+def test_fetch_cache_invalidates_after_ttl(tmp_path):
+    """缓存过期后（time_next_update_unix 早于 now）应重拉。"""
+    f = ErApiFetcher()
+    fake_old = {"rates": {"CNY": "6.78"}, "time_next_update_unix": 1}
+    with patch("src.fetcher.requests.get") as mock_get, \
+         patch("src.fetcher.time", return_value=2_000_000_000):
+        resp = MagicMock()
+        resp.json.return_value = fake_old
+        resp.raise_for_status.return_value = None
+        mock_get.return_value = resp
+        # 第一次拉取，缓存 valid_until=1（已过期相对 now=2e9... 实际下次会重拉）
+        assert f.fetch("CNY") == Decimal("6.78")
+        assert mock_get.call_count == 1
+        # now 仍 > valid_until(1) → 下次 fetch 重新请求
+        assert f.fetch("CNY") == Decimal("6.78")
+    assert mock_get.call_count == 2
+
+
 def test_fetch_network_failure_no_cache():
-    """网络失败时缓存为 None，每次 fetch 都会重试（不缓存失败）。"""
+    """网络失败时不缓存（cache 仍 None），每次 fetch 都重试。"""
     f = ErApiFetcher()
     with patch("src.fetcher.requests.get", side_effect=Exception("boom")) as m:
         assert f.fetch("CNY") is None
         assert m.call_count == 1
+        # 再次 fetch：失败未缓存，会再发请求
+        assert f.fetch("CNY") is None
+        assert m.call_count == 2  # 失败不会被缓存成空命中
